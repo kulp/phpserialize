@@ -2,6 +2,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -24,6 +25,9 @@ static const char* _chunker(void *data, unsigned long offset, size_t count)
 {
     struct filestate *state = data;
 
+    if ((uintmax_t)offset > (uintmax_t)state->stat.st_size ||
+        count > (uintmax_t)state->stat.st_size - offset)
+        return NULL;
     return &state->data[offset];
 }
 
