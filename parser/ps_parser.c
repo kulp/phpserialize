@@ -184,19 +184,16 @@ static ps_node *ps_handle_array(struct ps_parser_state *state, int *pos)
 {
     ps_node *result = NULL;
 
-    const char *input = state->chunker(state->userdata, *pos, 10);
-    if (!input)
-        return NULL;
+    parse_token(token, 2, token_start);
 
     char *next;
     long len;
-    try_parse(&input[2], len, strtol, next, &next, 10);
+    try_parse(token, len, strtol, next, &next, 10);
 
-    int inc = next - input + 2; // 2 for ":{"
-    (*pos) += inc;
-    input = state->chunker(state->userdata, *pos, inc);
-    if (!input)
-        return NULL;
+    set_pos(token_start + (next - token));
+    need(delimiter, 2);
+    expect(delimiter, ":{");
+    set_pos((unsigned long)*pos + 2);
 
     result = malloc(sizeof *result);
     if (_ps_object_or_array(state, pos, len, &result->val.a) == PS_PARSE_FAILURE)
@@ -223,17 +220,15 @@ static ps_node *ps_handle_float(struct ps_parser_state *state, int *pos)
 {
     ps_node *result = NULL;
 
-    const char *input = state->chunker(state->userdata, *pos, 10);
-    if (!input)
-        return NULL;
+    parse_token(token, 2, token_start);
 
     char *next;
     long double floatval;
-    try_parse(&input[2], floatval, strtold, next, &next);
+    try_parse(token, floatval, strtold, next, &next);
 
     result = malloc(sizeof *result);
     *result = (ps_node){ .type = NODE_FLOAT, .val = { .d = floatval } };
-    (*pos) += next - input;
+    set_pos(token_start + (next - token));
 
     return result;
 }
@@ -242,17 +237,15 @@ static ps_node *ps_handle_int(struct ps_parser_state *state, int *pos)
 {
     ps_node *result = NULL;
 
-    const char *input = state->chunker(state->userdata, *pos, 10);
-    if (!input)
-        return NULL;
+    parse_token(token, 2, token_start);
 
     char *next;
     long intval;
-    try_parse(&input[2], intval, strtol, next, &next, 10);
+    try_parse(token, intval, strtol, next, &next, 10);
 
     result = malloc(sizeof *result);
     *result = (ps_node){ .type = NODE_INT, .val = { .i = intval } };
-    (*pos) += next - input;
+    set_pos(token_start + (next - token));
 
     return result;
 }
