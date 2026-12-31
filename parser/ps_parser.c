@@ -90,10 +90,10 @@ static ps_node * _ps_object_or_array(struct ps_parser_state *state, int *pos, lo
     for (int i = 0; i < len; i++) {
         pairs[i].key = ps_dispatch(state, pos);
         if (!pairs[i].key || pairs[i].key == PS_PARSE_FAILURE)
-            return pairs[i].key;
+            return PS_PARSE_FAILURE;
         pairs[i].val = ps_dispatch(state, pos);
         if (!pairs[i].val || pairs[i].val == PS_PARSE_FAILURE)
-            return pairs[i].val;
+            return PS_PARSE_FAILURE;
     }
 
     // putting entries in order allows bsearch() on them
