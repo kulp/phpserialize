@@ -6,6 +6,7 @@
 
 #include <ctype.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <stdarg.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -36,6 +37,11 @@ void (*ps_parser_error_handler)(const char *msg);
              __func__, _temp); \
         return PS_PARSE_FAILURE; \
     }
+
+#define bad_length(Len) do { \
+        _err("ERROR: Parse failure in %s : bad length %ld", __func__, (long)(Len)); \
+        return PS_PARSE_FAILURE; \
+    } while (0)
 
 static int compare_pairs(const void *a, const void *b)
 {
@@ -84,16 +90,26 @@ static ps_node *ps_handle_bool(struct ps_parser_state *state, int *pos)
     return result;
 }
 
-static ps_node * _ps_object_or_array(struct ps_parser_state *state, int *pos, int len, struct ps_array *where)
+static ps_node * _ps_object_or_array(struct ps_parser_state *state, int *pos, long len, struct ps_array *where)
 {
-    struct ps_arrayval *pairs = malloc(len * sizeof *pairs);
+    if (len < 0 || len > INT_MAX / 2 ||
+        (size_t)len > SIZE_MAX / sizeof(struct ps_arrayval))
+        bad_length(len);
+    if (!state->chunker(state->userdata, *pos, 2 * (size_t)len))
+        bad_length(len);
+
+    struct ps_arrayval *pairs = malloc((len ? len : 1) * sizeof *pairs);
+    if (!pairs) {
+        _err("ERROR: Parse failure in %s : out of memory", __func__);
+        return PS_PARSE_FAILURE;
+    }
     for (int i = 0; i < len; i++) {
         pairs[i].key = ps_dispatch(state, pos);
         if (!pairs[i].key || pairs[i].key == PS_PARSE_FAILURE)
-            return pairs[i].key;
+            return PS_PARSE_FAILURE;
         pairs[i].val = ps_dispatch(state, pos);
         if (!pairs[i].val || pairs[i].val == PS_PARSE_FAILURE)
-            return pairs[i].val;
+            return PS_PARSE_FAILURE;
     }
 
     // putting entries in order allows bsearch() on them
@@ -115,7 +131,7 @@ static ps_node *ps_handle_array(struct ps_parser_state *state, int *pos)
         return NULL;
 
     char *next;
-    int len;
+    long len;
     try_parse(&input[2], len, strtol, next, &next, 10);
 
     int inc = next - input + 2; // 2 for ":{"
@@ -202,9 +218,11 @@ static ps_node *ps_handle_object(struct ps_parser_state *state, int *pos)
     if (!input) return PS_PARSE_FAILURE;
 
     char *next;
-    int typelen;
+    long typelen;
     try_parse(&input[2], typelen, strtol, next, &next, 10);
 
+    if (typelen < 0 || typelen > INT_MAX - 4)
+        bad_length(typelen);
     (*pos) += next - input;;
     // +2 for quotes
     input = state->chunker(state->userdata, *pos, typelen + 2);
@@ -217,7 +235,7 @@ static ps_node *ps_handle_object(struct ps_parser_state *state, int *pos)
     input = state->chunker(state->userdata, *pos, 10);
     if (!input) return PS_PARSE_FAILURE;
 
-    int len;
+    long len;
     try_parse(input, len, strtol, next, &next, 10);
 
     (*pos) += next - input + 2; // 2 for ":{"
@@ -241,8 +259,11 @@ static ps_node *ps_handle_string(struct ps_parser_state *state, int *pos)
         return NULL;
 
     char *next;
-    int len;
+    long len;
     try_parse(&input[2], len, strtol, next, &next, 10);
+
+    if (len < 0 || len >= INT_MAX)
+        bad_length(len);
 
     /// @todo make an expect() call
     if (strncmp(next, ":\"", 2)) {
@@ -279,16 +300,22 @@ static ps_node *ps_dispatch(struct ps_parser_state *state, int *pos)
     ps_node *result = NULL;
 
     const char *input = state->chunker(state->userdata, *pos, 1);
-    if (!input)
-        return NULL;
+    if (!input) {
+        _err("ERROR: Parse failure in %s : unexpected end of input", __func__);
+        return PS_PARSE_FAILURE;
+    }
 
-    int here = 0;
-    while (isspace(input[here]))
-        here++;
+    while (isspace((unsigned char)*input)) {
+        (*pos)++;
+        input = state->chunker(state->userdata, *pos, 1);
+        if (!input) {
+            _err("ERROR: Parse failure in %s : unexpected end of input",
+                 __func__);
+            return PS_PARSE_FAILURE;
+        }
+    }
 
-    (*pos) += here;
-
-    switch (input[here]) {
+    switch (*input) {
         case NODE_ARRAY:  result = ps_handle_array (state, pos); break;
         case NODE_BOOL:   result = ps_handle_bool  (state, pos); break;
         case NODE_FLOAT:  result = ps_handle_float (state, pos); break;
@@ -302,7 +329,7 @@ static ps_node *ps_dispatch(struct ps_parser_state *state, int *pos)
 
         default:
             _err("ERROR: Parse failure in %s : unexpected character '%c'",
-                 __func__, input[here]);
+                 __func__, *input);
             return PS_PARSE_FAILURE;
     }
 
