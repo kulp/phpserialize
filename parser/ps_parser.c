@@ -38,10 +38,71 @@ void (*ps_parser_error_handler)(const char *msg);
         return PS_PARSE_FAILURE; \
     }
 
+#define need(Ptr, Count) \
+    const char *Ptr = state->chunker(state->userdata, *pos, (Count)); \
+    if (!Ptr) { \
+        _err("ERROR: Parse failure in %s : unexpected end of input", __func__); \
+        return PS_PARSE_FAILURE; \
+    }
+
+#define expect(Ptr, Text) \
+    if (memcmp((Ptr), (Text), sizeof(Text) - 1)) { \
+        char got[sizeof(Text)] = { 0 }; \
+        strncpy(got, (Ptr), sizeof(Text) - 1); \
+        _err("ERROR: Parse failure in %s : expecting \"" Text "\", got \"%s\"", \
+             __func__, got); \
+        return PS_PARSE_FAILURE; \
+    }
+
 #define bad_length(Len) do { \
         _err("ERROR: Parse failure in %s : bad length %ld", __func__, (long)(Len)); \
         return PS_PARSE_FAILURE; \
     } while (0)
+
+#define PARSER_TOKEN_SIZE 128
+
+__attribute__((used))
+static int copy_token(struct ps_parser_state *state, int *pos, int offset,
+                      unsigned long *start, char *token, size_t size)
+{
+    size_t len = 0;
+    if (*pos < 0 || offset < 0)
+        return -1;
+    *start = (unsigned long)*pos + (unsigned long)offset;
+    unsigned long current = *start;
+
+    for (;;) {
+        const char *input = state->chunker(state->userdata, current, 1);
+        if (!input)
+            break; // A scalar number may end at the declared input boundary.
+        char c = *input;
+        if (c == ':' || c == ';' || c == '{' || c == '}' || c == '"' || c == '\0')
+            break;
+        if (len + 1 >= size)
+            return -1;
+        token[len++] = c;
+        current++;
+    }
+    token[len] = '\0';
+    return 0;
+}
+
+#define parse_token(Token, Offset, Start) \
+    unsigned long Start; \
+    char Token[PARSER_TOKEN_SIZE]; \
+    if (copy_token(state, pos, Offset, &Start, Token, sizeof Token)) { \
+        _err("ERROR: Parse failure in %s : invalid numeric token", __func__); \
+        return PS_PARSE_FAILURE; \
+    }
+
+#define set_pos(Offset) do { \
+    unsigned long new_pos = (Offset); \
+    if (new_pos > INT_MAX) { \
+        _err("ERROR: Parse failure in %s : input too long", __func__); \
+        return PS_PARSE_FAILURE; \
+    } \
+    *pos = (int)new_pos; \
+} while (0)
 
 static int compare_pairs(const void *a, const void *b)
 {
