@@ -265,37 +265,47 @@ static ps_node *ps_handle_object(struct ps_parser_state *state, int *pos)
 {
     ps_node *result = NULL;
 
-    const char *input = state->chunker(state->userdata, *pos, 10);
-    if (!input) return PS_PARSE_FAILURE;
+    parse_token(type_token, 2, type_start);
 
     char *next;
     long typelen;
-    try_parse(&input[2], typelen, strtol, next, &next, 10);
+    try_parse(type_token, typelen, strtol, next, &next, 10);
 
     if (typelen < 0 || typelen > INT_MAX - 4)
         bad_length(typelen);
-    (*pos) += next - input;;
-    // +2 for quotes
-    input = state->chunker(state->userdata, *pos, typelen + 2);
-    if (!input) return PS_PARSE_FAILURE;
+    set_pos(type_start + (next - type_token));
+    int name_pos = *pos;
+    need(name, typelen + 4);
+    expect(name, ":\"");
+    expect(name + typelen + 2, "\":");
+    set_pos((unsigned long)*pos + typelen + 4);
 
-    char type[typelen + 1];
-    memcpy(type, &input[2], typelen);
-    type[typelen] = 0;
-    (*pos) += typelen + 4;
-    input = state->chunker(state->userdata, *pos, 10);
-    if (!input) return PS_PARSE_FAILURE;
+    parse_token(count_token, 0, count_start);
 
     long len;
-    try_parse(input, len, strtol, next, &next, 10);
+    try_parse(count_token, len, strtol, next, &next, 10);
 
-    (*pos) += next - input + 2; // 2 for ":{"
+    set_pos(count_start + (next - count_token));
+    need(delimiter, 2);
+    expect(delimiter, ":{");
+    set_pos((unsigned long)*pos + 2);
 
     result = malloc(sizeof *result);
     if (_ps_object_or_array(state, pos, len, &result->val.o.val) == PS_PARSE_FAILURE)
         return PS_PARSE_FAILURE;
     result->type = NODE_OBJECT;
-    result->val.o.type = strdup(type);
+    result->val.o.type = malloc(typelen + 1);
+    if (!result->val.o.type) {
+        _err("ERROR: Parse failure in %s : out of memory", __func__);
+        return PS_PARSE_FAILURE;
+    }
+    name = state->chunker(state->userdata, name_pos, typelen + 4);
+    if (!name) {
+        _err("ERROR: Parse failure in %s : unexpected end of input", __func__);
+        return PS_PARSE_FAILURE;
+    }
+    memcpy(result->val.o.type, &name[2], typelen);
+    result->val.o.type[typelen] = 0;
     result->val.o.val.is_array = false;
 
     return result;
