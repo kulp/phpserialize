@@ -19,14 +19,15 @@ struct filestate {
     int fd;
     char *data;
     struct stat stat;
+    size_t bound;
 };
 
 static const char* _chunker(void *data, unsigned long offset, size_t count)
 {
     struct filestate *state = data;
 
-    if ((uintmax_t)offset > (uintmax_t)state->stat.st_size ||
-        count > (uintmax_t)state->stat.st_size - offset)
+    if ((uintmax_t)offset > (uintmax_t)state->bound ||
+        count > (uintmax_t)state->bound - offset)
         return NULL;
     return &state->data[offset];
 }
@@ -44,7 +45,7 @@ int ps_mmap_file_fini(struct ps_parser_state *parser_state)
     return 0;
 }
 
-int ps_mmap_file_init(struct ps_parser_state *parser_state, void *userdata)
+int ps_mmap_file_init(struct ps_parser_state *parser_state, void *userdata, size_t maxlen)
 {
     int rc = 0;
 
@@ -64,6 +65,9 @@ int ps_mmap_file_init(struct ps_parser_state *parser_state, void *userdata)
         _err("fstat: %d: %s", errno, strerror(errno));
         return rc;
     }
+
+    state->bound = (maxlen < (size_t)state->stat.st_size) ? maxlen
+                                                          : (size_t)state->stat.st_size;
 
     state->data = mmap(NULL, state->stat.st_size, PROT_READ, MAP_PRIVATE, state->fd, 0);
 
