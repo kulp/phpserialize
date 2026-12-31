@@ -31,7 +31,8 @@ static const char* _chunker(void *data, unsigned long offset, size_t count)
      * generalization are probably unwarranted.
      */
 
-    if (offset < state->start || offset + count >= state->end) {
+    if (offset < state->start || offset > state->end ||
+        count > state->end - offset) {
         if (count > state->len) {
             void *temp = realloc(state->data, state->len = count * 2);
             if (!temp)
@@ -42,7 +43,7 @@ static const char* _chunker(void *data, unsigned long offset, size_t count)
         if (fseek(state->f, state->start = offset, SEEK_SET))
             return NULL;
         state->end = state->start + fread(state->data, 1, state->len, state->f);
-        if (state->end <= state->start)
+        if (count > state->end - state->start)
             return NULL;
     }
 
