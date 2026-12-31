@@ -38,10 +38,70 @@ void (*ps_parser_error_handler)(const char *msg);
         return PS_PARSE_FAILURE; \
     }
 
+#define need(Ptr, Count) \
+    const char *Ptr = state->chunker(state->userdata, *pos, (Count)); \
+    if (!Ptr) { \
+        _err("ERROR: Parse failure in %s : unexpected end of input", __func__); \
+        return PS_PARSE_FAILURE; \
+    }
+
+#define expect(Ptr, Text) \
+    if (memcmp((Ptr), (Text), sizeof(Text) - 1)) { \
+        char got[sizeof(Text)] = { 0 }; \
+        strncpy(got, (Ptr), sizeof(Text) - 1); \
+        _err("ERROR: Parse failure in %s : expecting \"" Text "\", got \"%s\"", \
+             __func__, got); \
+        return PS_PARSE_FAILURE; \
+    }
+
 #define bad_length(Len) do { \
         _err("ERROR: Parse failure in %s : bad length %ld", __func__, (long)(Len)); \
         return PS_PARSE_FAILURE; \
     } while (0)
+
+#define PARSER_TOKEN_SIZE 128
+
+static int copy_token(struct ps_parser_state *state, int *pos, int offset,
+                      unsigned long *start, char *token, size_t size)
+{
+    size_t len = 0;
+    if (*pos < 0 || offset < 0)
+        return -1;
+    *start = (unsigned long)*pos + (unsigned long)offset;
+    unsigned long current = *start;
+
+    for (;;) {
+        const char *input = state->chunker(state->userdata, current, 1);
+        if (!input)
+            break; // A scalar number may end at the declared input boundary.
+        char c = *input;
+        if (c == ':' || c == ';' || c == '{' || c == '}' || c == '"' || c == '\0')
+            break;
+        if (len + 1 >= size)
+            return -1;
+        token[len++] = c;
+        current++;
+    }
+    token[len] = '\0';
+    return 0;
+}
+
+#define parse_token(Token, Offset, Start) \
+    unsigned long Start; \
+    char Token[PARSER_TOKEN_SIZE]; \
+    if (copy_token(state, pos, Offset, &Start, Token, sizeof Token)) { \
+        _err("ERROR: Parse failure in %s : invalid numeric token", __func__); \
+        return PS_PARSE_FAILURE; \
+    }
+
+#define set_pos(Offset) do { \
+    unsigned long new_pos = (Offset); \
+    if (new_pos > INT_MAX) { \
+        _err("ERROR: Parse failure in %s : input too long", __func__); \
+        return PS_PARSE_FAILURE; \
+    } \
+    *pos = (int)new_pos; \
+} while (0)
 
 static int compare_pairs(const void *a, const void *b)
 {
@@ -75,17 +135,15 @@ static ps_node *ps_handle_bool(struct ps_parser_state *state, int *pos)
 {
     ps_node *result = NULL;
 
-    const char *input = state->chunker(state->userdata, *pos, 3);
-    if (!input)
-        return NULL;
+    parse_token(token, 2, token_start);
 
     char *next;
     int intval;
-    try_parse(&input[2], intval, strtol, next, &next, 10);
+    try_parse(token, intval, strtol, next, &next, 10);
 
     result = malloc(sizeof *result);
     *result = (ps_node){ .type = NODE_BOOL, .val = { .b = intval } };
-    (*pos) += next - input;
+    set_pos(token_start + (next - token));
 
     return result;
 }
@@ -126,19 +184,16 @@ static ps_node *ps_handle_array(struct ps_parser_state *state, int *pos)
 {
     ps_node *result = NULL;
 
-    const char *input = state->chunker(state->userdata, *pos, 10);
-    if (!input)
-        return NULL;
+    parse_token(token, 2, token_start);
 
     char *next;
     long len;
-    try_parse(&input[2], len, strtol, next, &next, 10);
+    try_parse(token, len, strtol, next, &next, 10);
 
-    int inc = next - input + 2; // 2 for ":{"
-    (*pos) += inc;
-    input = state->chunker(state->userdata, *pos, inc);
-    if (!input)
-        return NULL;
+    set_pos(token_start + (next - token));
+    need(delimiter, 2);
+    expect(delimiter, ":{");
+    set_pos((unsigned long)*pos + 2);
 
     result = malloc(sizeof *result);
     if (_ps_object_or_array(state, pos, len, &result->val.a) == PS_PARSE_FAILURE)
@@ -165,17 +220,15 @@ static ps_node *ps_handle_float(struct ps_parser_state *state, int *pos)
 {
     ps_node *result = NULL;
 
-    const char *input = state->chunker(state->userdata, *pos, 10);
-    if (!input)
-        return NULL;
+    parse_token(token, 2, token_start);
 
     char *next;
     long double floatval;
-    try_parse(&input[2], floatval, strtold, next, &next);
+    try_parse(token, floatval, strtold, next, &next);
 
     result = malloc(sizeof *result);
     *result = (ps_node){ .type = NODE_FLOAT, .val = { .d = floatval } };
-    (*pos) += next - input;
+    set_pos(token_start + (next - token));
 
     return result;
 }
@@ -184,17 +237,15 @@ static ps_node *ps_handle_int(struct ps_parser_state *state, int *pos)
 {
     ps_node *result = NULL;
 
-    const char *input = state->chunker(state->userdata, *pos, 10);
-    if (!input)
-        return NULL;
+    parse_token(token, 2, token_start);
 
     char *next;
     long intval;
-    try_parse(&input[2], intval, strtol, next, &next, 10);
+    try_parse(token, intval, strtol, next, &next, 10);
 
     result = malloc(sizeof *result);
     *result = (ps_node){ .type = NODE_INT, .val = { .i = intval } };
-    (*pos) += next - input;
+    set_pos(token_start + (next - token));
 
     return result;
 }
@@ -214,37 +265,47 @@ static ps_node *ps_handle_object(struct ps_parser_state *state, int *pos)
 {
     ps_node *result = NULL;
 
-    const char *input = state->chunker(state->userdata, *pos, 10);
-    if (!input) return PS_PARSE_FAILURE;
+    parse_token(type_token, 2, type_start);
 
     char *next;
     long typelen;
-    try_parse(&input[2], typelen, strtol, next, &next, 10);
+    try_parse(type_token, typelen, strtol, next, &next, 10);
 
     if (typelen < 0 || typelen > INT_MAX - 4)
         bad_length(typelen);
-    (*pos) += next - input;;
-    // +2 for quotes
-    input = state->chunker(state->userdata, *pos, typelen + 2);
-    if (!input) return PS_PARSE_FAILURE;
+    set_pos(type_start + (next - type_token));
+    int name_pos = *pos;
+    need(name, typelen + 4);
+    expect(name, ":\"");
+    expect(name + typelen + 2, "\":");
+    set_pos((unsigned long)*pos + typelen + 4);
 
-    char type[typelen + 1];
-    memcpy(type, &input[2], typelen);
-    type[typelen] = 0;
-    (*pos) += typelen + 4;
-    input = state->chunker(state->userdata, *pos, 10);
-    if (!input) return PS_PARSE_FAILURE;
+    parse_token(count_token, 0, count_start);
 
     long len;
-    try_parse(input, len, strtol, next, &next, 10);
+    try_parse(count_token, len, strtol, next, &next, 10);
 
-    (*pos) += next - input + 2; // 2 for ":{"
+    set_pos(count_start + (next - count_token));
+    need(delimiter, 2);
+    expect(delimiter, ":{");
+    set_pos((unsigned long)*pos + 2);
 
     result = malloc(sizeof *result);
     if (_ps_object_or_array(state, pos, len, &result->val.o.val) == PS_PARSE_FAILURE)
         return PS_PARSE_FAILURE;
     result->type = NODE_OBJECT;
-    result->val.o.type = strdup(type);
+    result->val.o.type = malloc(typelen + 1);
+    if (!result->val.o.type) {
+        _err("ERROR: Parse failure in %s : out of memory", __func__);
+        return PS_PARSE_FAILURE;
+    }
+    name = state->chunker(state->userdata, name_pos, typelen + 4);
+    if (!name) {
+        _err("ERROR: Parse failure in %s : unexpected end of input", __func__);
+        return PS_PARSE_FAILURE;
+    }
+    memcpy(result->val.o.type, &name[2], typelen);
+    result->val.o.type[typelen] = 0;
     result->val.o.val.is_array = false;
 
     return result;
@@ -254,34 +315,29 @@ static ps_node *ps_handle_string(struct ps_parser_state *state, int *pos)
 {
     ps_node *result = NULL;
 
-    const char *input = state->chunker(state->userdata, *pos, 10);
-    if (!input)
-        return NULL;
+    parse_token(token, 2, token_start);
 
     char *next;
     long len;
-    try_parse(&input[2], len, strtol, next, &next, 10);
+    try_parse(token, len, strtol, next, &next, 10);
+    set_pos(token_start + (next - token));
 
     if (len < 0 || len >= INT_MAX)
         bad_length(len);
 
-    /// @todo make an expect() call
-    if (strncmp(next, ":\"", 2)) {
-        char got[3] = { 0 };
-        strncpy(got, next, 2);
-        _err("ERROR: Parse failure in %s : expecting \":\"\", got \"%s\"",
-                __func__, got);
-        return PS_PARSE_FAILURE;
-    }
-
-    (*pos) += next - input + 2; // 1 for colon, 1 for opening quote
-    input = state->chunker(state->userdata, *pos, len);
-    if (!input)
-        return NULL;
+    need(delimiter, 2);
+    expect(delimiter, ":\"");
+    set_pos((unsigned long)*pos + 2);
+    need(data, len + 1); // 1 for closing quote
+    expect(data + len, "\"");
 
     char *val = malloc(len + 1);
+    if (!val) {
+        _err("ERROR: Parse failure in %s : out of memory", __func__);
+        return PS_PARSE_FAILURE;
+    }
     /// @todo what about possibly escaped characters ?
-    strncpy(val, next + 2, len);
+    strncpy(val, data, len);
     val[len] = 0;
 
     result = malloc(sizeof *result);
@@ -290,7 +346,7 @@ static ps_node *ps_handle_string(struct ps_parser_state *state, int *pos)
         .val = { .s = { .len = len, .val = val } }
     };
 
-    (*pos) += len + 1;  // 1 for closing quote
+    set_pos((unsigned long)*pos + len + 1);  // 1 for closing quote
 
     return result;
 }
