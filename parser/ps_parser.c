@@ -61,7 +61,6 @@ void (*ps_parser_error_handler)(const char *msg);
 
 #define PARSER_TOKEN_SIZE 128
 
-__attribute__((used))
 static int copy_token(struct ps_parser_state *state, int *pos, int offset,
                       unsigned long *start, char *token, size_t size)
 {
@@ -136,17 +135,15 @@ static ps_node *ps_handle_bool(struct ps_parser_state *state, int *pos)
 {
     ps_node *result = NULL;
 
-    const char *input = state->chunker(state->userdata, *pos, 3);
-    if (!input)
-        return NULL;
+    parse_token(token, 2, token_start);
 
     char *next;
     int intval;
-    try_parse(&input[2], intval, strtol, next, &next, 10);
+    try_parse(token, intval, strtol, next, &next, 10);
 
     result = malloc(sizeof *result);
     *result = (ps_node){ .type = NODE_BOOL, .val = { .b = intval } };
-    (*pos) += next - input;
+    set_pos(token_start + (next - token));
 
     return result;
 }
