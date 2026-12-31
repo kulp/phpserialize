@@ -300,16 +300,22 @@ static ps_node *ps_dispatch(struct ps_parser_state *state, int *pos)
     ps_node *result = NULL;
 
     const char *input = state->chunker(state->userdata, *pos, 1);
-    if (!input)
-        return NULL;
+    if (!input) {
+        _err("ERROR: Parse failure in %s : unexpected end of input", __func__);
+        return PS_PARSE_FAILURE;
+    }
 
-    int here = 0;
-    while (isspace(input[here]))
-        here++;
+    while (isspace((unsigned char)*input)) {
+        (*pos)++;
+        input = state->chunker(state->userdata, *pos, 1);
+        if (!input) {
+            _err("ERROR: Parse failure in %s : unexpected end of input",
+                 __func__);
+            return PS_PARSE_FAILURE;
+        }
+    }
 
-    (*pos) += here;
-
-    switch (input[here]) {
+    switch (*input) {
         case NODE_ARRAY:  result = ps_handle_array (state, pos); break;
         case NODE_BOOL:   result = ps_handle_bool  (state, pos); break;
         case NODE_FLOAT:  result = ps_handle_float (state, pos); break;
@@ -323,7 +329,7 @@ static ps_node *ps_dispatch(struct ps_parser_state *state, int *pos)
 
         default:
             _err("ERROR: Parse failure in %s : unexpected character '%c'",
-                 __func__, input[here]);
+                 __func__, *input);
             return PS_PARSE_FAILURE;
     }
 
