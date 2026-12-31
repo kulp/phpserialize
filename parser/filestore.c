@@ -18,6 +18,7 @@ struct filestate {
     char *data;
     size_t len;
     size_t start, end;
+    size_t bound;
 };
 
 static const char* _chunker(void *data, unsigned long offset, size_t count)
@@ -30,6 +31,9 @@ static const char* _chunker(void *data, unsigned long offset, size_t count)
      * read data unidirectionally in small chunks, so optimization and / or
      * generalization are probably unwarranted.
      */
+
+    if (offset > state->bound || count > state->bound - offset)
+        return NULL;
 
     if (offset < state->start || offset > state->end ||
         count > state->end - offset) {
@@ -50,7 +54,7 @@ static const char* _chunker(void *data, unsigned long offset, size_t count)
     return &state->data[offset - state->start];
 }
 
-int ps_read_file_init(struct ps_parser_state *parser_state, void *userdata)
+int ps_read_file_init(struct ps_parser_state *parser_state, void *userdata, size_t maxlen)
 {
     int rc = 0;
 
@@ -72,6 +76,7 @@ int ps_read_file_init(struct ps_parser_state *parser_state, void *userdata)
     state->len = BUFSIZ;
     state->data = malloc(state->len);
     state->start = state->end = 0;
+    state->bound = maxlen;
 
     ps_set_userdata(parser_state, state);
     ps_set_chunker(parser_state, _chunker);

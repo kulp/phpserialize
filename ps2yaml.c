@@ -14,6 +14,7 @@
 #include "filestore.h"
 
 #include <fcntl.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -162,7 +163,7 @@ static int process(struct ps_parser_state **state, ps_dumper_t dumper,
     p_fini = ps_read_file_fini;
 #endif
     rc = ps_init(state);
-    rc = (*p_init)(*state, (void*)in);
+    rc = (*p_init)(*state, (void*)in, SIZE_MAX);
     if (rc) {
         fprintf(stderr, "Failed to open input file '%s'\n", in);
         return EXIT_FAILURE;
