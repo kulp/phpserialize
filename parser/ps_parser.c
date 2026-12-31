@@ -315,34 +315,29 @@ static ps_node *ps_handle_string(struct ps_parser_state *state, int *pos)
 {
     ps_node *result = NULL;
 
-    const char *input = state->chunker(state->userdata, *pos, 10);
-    if (!input)
-        return NULL;
+    parse_token(token, 2, token_start);
 
     char *next;
     long len;
-    try_parse(&input[2], len, strtol, next, &next, 10);
+    try_parse(token, len, strtol, next, &next, 10);
+    set_pos(token_start + (next - token));
 
     if (len < 0 || len >= INT_MAX)
         bad_length(len);
 
-    /// @todo make an expect() call
-    if (strncmp(next, ":\"", 2)) {
-        char got[3] = { 0 };
-        strncpy(got, next, 2);
-        _err("ERROR: Parse failure in %s : expecting \":\"\", got \"%s\"",
-                __func__, got);
-        return PS_PARSE_FAILURE;
-    }
-
-    (*pos) += next - input + 2; // 1 for colon, 1 for opening quote
-    input = state->chunker(state->userdata, *pos, len);
-    if (!input)
-        return NULL;
+    need(delimiter, 2);
+    expect(delimiter, ":\"");
+    set_pos((unsigned long)*pos + 2);
+    need(data, len + 1); // 1 for closing quote
+    expect(data + len, "\"");
 
     char *val = malloc(len + 1);
+    if (!val) {
+        _err("ERROR: Parse failure in %s : out of memory", __func__);
+        return PS_PARSE_FAILURE;
+    }
     /// @todo what about possibly escaped characters ?
-    strncpy(val, next + 2, len);
+    strncpy(val, data, len);
     val[len] = 0;
 
     result = malloc(sizeof *result);
@@ -351,7 +346,7 @@ static ps_node *ps_handle_string(struct ps_parser_state *state, int *pos)
         .val = { .s = { .len = len, .val = val } }
     };
 
-    (*pos) += len + 1;  // 1 for closing quote
+    set_pos((unsigned long)*pos + len + 1);  // 1 for closing quote
 
     return result;
 }
