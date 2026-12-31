@@ -6,6 +6,7 @@
 
 #include <ctype.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <stdarg.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -36,6 +37,11 @@ void (*ps_parser_error_handler)(const char *msg);
              __func__, _temp); \
         return PS_PARSE_FAILURE; \
     }
+
+#define bad_length(Len) do { \
+        _err("ERROR: Parse failure in %s : bad length %ld", __func__, (long)(Len)); \
+        return PS_PARSE_FAILURE; \
+    } while (0)
 
 static int compare_pairs(const void *a, const void *b)
 {
@@ -86,7 +92,17 @@ static ps_node *ps_handle_bool(struct ps_parser_state *state, int *pos)
 
 static ps_node * _ps_object_or_array(struct ps_parser_state *state, int *pos, long len, struct ps_array *where)
 {
-    struct ps_arrayval *pairs = malloc(len * sizeof *pairs);
+    if (len < 0 || len > INT_MAX / 2 ||
+        (size_t)len > SIZE_MAX / sizeof(struct ps_arrayval))
+        bad_length(len);
+    if (!state->chunker(state->userdata, *pos, 2 * (size_t)len))
+        bad_length(len);
+
+    struct ps_arrayval *pairs = malloc((len ? len : 1) * sizeof *pairs);
+    if (!pairs) {
+        _err("ERROR: Parse failure in %s : out of memory", __func__);
+        return PS_PARSE_FAILURE;
+    }
     for (int i = 0; i < len; i++) {
         pairs[i].key = ps_dispatch(state, pos);
         if (!pairs[i].key || pairs[i].key == PS_PARSE_FAILURE)
@@ -205,6 +221,8 @@ static ps_node *ps_handle_object(struct ps_parser_state *state, int *pos)
     long typelen;
     try_parse(&input[2], typelen, strtol, next, &next, 10);
 
+    if (typelen < 0 || typelen > INT_MAX - 4)
+        bad_length(typelen);
     (*pos) += next - input;;
     // +2 for quotes
     input = state->chunker(state->userdata, *pos, typelen + 2);
@@ -243,6 +261,9 @@ static ps_node *ps_handle_string(struct ps_parser_state *state, int *pos)
     char *next;
     long len;
     try_parse(&input[2], len, strtol, next, &next, 10);
+
+    if (len < 0 || len >= INT_MAX)
+        bad_length(len);
 
     /// @todo make an expect() call
     if (strncmp(next, ":\"", 2)) {
