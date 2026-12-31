@@ -84,7 +84,7 @@ static ps_node *ps_handle_bool(struct ps_parser_state *state, int *pos)
     return result;
 }
 
-static ps_node * _ps_object_or_array(struct ps_parser_state *state, int *pos, int len, struct ps_array *where)
+static ps_node * _ps_object_or_array(struct ps_parser_state *state, int *pos, long len, struct ps_array *where)
 {
     struct ps_arrayval *pairs = malloc(len * sizeof *pairs);
     for (int i = 0; i < len; i++) {
@@ -115,7 +115,7 @@ static ps_node *ps_handle_array(struct ps_parser_state *state, int *pos)
         return NULL;
 
     char *next;
-    int len;
+    long len;
     try_parse(&input[2], len, strtol, next, &next, 10);
 
     int inc = next - input + 2; // 2 for ":{"
@@ -202,7 +202,7 @@ static ps_node *ps_handle_object(struct ps_parser_state *state, int *pos)
     if (!input) return PS_PARSE_FAILURE;
 
     char *next;
-    int typelen;
+    long typelen;
     try_parse(&input[2], typelen, strtol, next, &next, 10);
 
     (*pos) += next - input;;
@@ -217,7 +217,7 @@ static ps_node *ps_handle_object(struct ps_parser_state *state, int *pos)
     input = state->chunker(state->userdata, *pos, 10);
     if (!input) return PS_PARSE_FAILURE;
 
-    int len;
+    long len;
     try_parse(input, len, strtol, next, &next, 10);
 
     (*pos) += next - input + 2; // 2 for ":{"
@@ -241,7 +241,7 @@ static ps_node *ps_handle_string(struct ps_parser_state *state, int *pos)
         return NULL;
 
     char *next;
-    int len;
+    long len;
     try_parse(&input[2], len, strtol, next, &next, 10);
 
     /// @todo make an expect() call
